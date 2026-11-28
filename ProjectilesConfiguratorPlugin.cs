@@ -33,7 +33,7 @@ namespace ProjectilesConfigurator
     {
         public const string ModGuid = "com.brynzananas.projectilesconfigurator";
         public const string ModName = "Projectiles Configurator";
-        public const string ModVer = "1.1.0";
+        public const string ModVer = "1.2.0";
         public static bool riskOfOptionsEnabled { get; private set; }
         public static ConfigFile configFile { get; private set; }
         public static ManualLogSource Log { get; private set; }
@@ -65,6 +65,7 @@ namespace ProjectilesConfigurator
         [SystemInitializer(typeof(ProjectileCatalog))]
         private static void ConfigureProjectilesStart()
         {
+            configFile.SaveOnConfigSet = false;
             Log.LogMessage("Begin configuring projectiles");
             parallelCoroutine = new ParallelCoroutine();
             stopwatch = Stopwatch.StartNew();
@@ -74,23 +75,8 @@ namespace ProjectilesConfigurator
             {
                 i++;
                 string sectionName = projectile.name;
-                char[] forbiddenCharacters = { '\n', '\t', '\"', '\'', '[', ']' };
-                foreach (char forbiddenCharacter in forbiddenCharacters)
-                {
-                    while (sectionName.Contains(forbiddenCharacter))
-                    {
-                        sectionName = sectionName.Replace(forbiddenCharacter, ' ');
-                    }
-                }
-                sectionName.Trim();
+                sectionName = HandleString(sectionName);
                 if (sectionName.IsNullOrWhiteSpace()) continue;
-                int namesCount = 0;
-                while (names.ContainsKey(sectionName + (namesCount == 0 ? "" : namesCount)))
-                {
-                    namesCount++;
-                }
-                sectionName += (namesCount == 0 ? "" : namesCount);
-                names.Add(sectionName, namesCount);
                 ConfigEntry<bool> enable = CreateConfig(sectionName, "Enable Config", false, "Enable configuration for this projectile?", null, false);
                 if (!enable.Value) continue;
                 parallelCoroutine.Add(ConfigureProjectileThread(projectile, sectionName));
@@ -101,8 +87,31 @@ namespace ProjectilesConfigurator
                 yield return parallelCoroutine;
                 Log.LogMessage("Finished configuring projectiles. Time took: " + stopwatch.ElapsedMilliseconds + "ms");
                 stopwatch.Stop();
+                configFile.SaveOnConfigSet = true;
+                configFile.Save();
             }
             RoR2Application.instance.StartCoroutine(runLoadCoroutine());
+        }
+        private static string HandleString(string @string)
+        {
+            if (@string.IsNullOrWhiteSpace()) return @string;
+            char[] forbiddenCharacters = { '\n', '\t', '\"', '\'', '[', ']' };
+            foreach (char forbiddenCharacter in forbiddenCharacters)
+            {
+                while (@string.Contains(forbiddenCharacter))
+                {
+                    @string = @string.Replace(forbiddenCharacter, ' ');
+                }
+            }
+            @string.Trim();
+            int namesCount = 0;
+            while (names.ContainsKey(@string + (namesCount == 0 ? "" : namesCount)))
+            {
+                namesCount++;
+            }
+            @string += (namesCount == 0 ? "" : namesCount);
+            names.Add(@string, namesCount);
+            return @string;
         }
         private static IEnumerator ConfigureProjectileThread(GameObject projectile, string sectionName)
         {
@@ -166,7 +175,7 @@ namespace ProjectilesConfigurator
             {
                 desiredForwardSpeed = CreateConfig(sectionName, "Desired Forward Speed", projectileSimple.desiredForwardSpeed, "", configEntryBases);
                 yield return null;
-                if (projectileImpactExplosion && projectileImpactExplosion.explodeOnLifeTimeExpiration)
+                if (projectileImpactExplosion)
                 {
                     lifetime = CreateConfig(sectionName, "Lifetime", projectileImpactExplosion.lifetime, "", configEntryBases);
                     yield return null;
@@ -181,7 +190,7 @@ namespace ProjectilesConfigurator
             {
                 desiredForwardSpeed = CreateConfig(sectionName, "Desired Forward Speed", projectileCharacterController.velocity, "", configEntryBases);
                 yield return null;
-                if (projectileImpactExplosion && projectileImpactExplosion.explodeOnLifeTimeExpiration)
+                if (projectileImpactExplosion)
                 {
                     lifetime = CreateConfig(sectionName, "Lifetime", projectileImpactExplosion.lifetime, "", configEntryBases);
                     yield return null;
@@ -249,8 +258,6 @@ namespace ProjectilesConfigurator
                 yield return null;
                 overlapOverrideTeam = CreateConfig(sectionName, "Overlap Attack Override Team Index", projectileOverlapAttack.OverrideTeamIndex, "", configEntryBases);
                 yield return null;
-                overlapCanHitOwner = CreateConfig(sectionName, "Overlap Attack Can Hit Owner", projectileOverlapAttack.canHitOwner, "If artifact of chaos is active, then this overlap attack can hurt the owner", configEntryBases);
-                yield return null;
             }
             //if (projectileOwnerOrbiter)
             //{
@@ -262,11 +269,11 @@ namespace ProjectilesConfigurator
                 yield return null;
                 steerRotationSpeed = CreateConfig(sectionName, "Steer Toward Target Rotation Speed", projectileSteerTowardTarget.rotationSpeed, "", configEntryBases);
                 yield return null;
-                steerIncreaseSpeedOvertime = CreateConfig(sectionName, "Steer Toward Target Increase Speed Overtime", projectileSteerTowardTarget.increaseSpeedOverTime, "", configEntryBases);
+                steerIncreaseSpeedOvertime = CreateConfig(sectionName, "Steer Toward Target Increase Speed Overtime", projectileSteerTowardTarget.modifySpeedOverTime, "", configEntryBases);
                 yield return null;
                 steerMaxRotationSpeed = CreateConfig(sectionName, "Steer Toward Target Max Rotation Speed", projectileSteerTowardTarget.maxRotationSpeed, "", configEntryBases);
                 yield return null;
-                steerRotationAddPerSecond = CreateConfig(sectionName, "Steer Toward Target Rotation Add Per Second", projectileSteerTowardTarget.rotationAddPerSecond, "", configEntryBases);
+                steerRotationAddPerSecond = CreateConfig(sectionName, "Steer Toward Target Rotation Add Per Second", projectileSteerTowardTarget.rotationChangePerSecond, "", configEntryBases);
                 yield return null;
             }
             if (boomerangProjectile)
@@ -328,7 +335,7 @@ namespace ProjectilesConfigurator
                 if (projectileSimple)
                 {
                     projectileSimple.desiredForwardSpeed = desiredForwardSpeed.Value;
-                    if (projectileImpactExplosion && projectileImpactExplosion.explodeOnLifeTimeExpiration)
+                    if (projectileImpactExplosion)
                     {
                         projectileImpactExplosion.lifetime = lifetime.Value;
                         projectileSimple.lifetime = Mathf.Infinity;
@@ -370,15 +377,14 @@ namespace ProjectilesConfigurator
                     projectileOverlapAttack.ScaleWithVelocity = overlapScaleWithVelocity.Value;
                     projectileOverlapAttack.isOverrideTeam = overlapIsOverrideTeam.Value;
                     projectileOverlapAttack.OverrideTeamIndex = overlapOverrideTeam.Value;
-                    projectileOverlapAttack.canHitOwner = overlapCanHitOwner.Value;
                 }
                 if (projectileSteerTowardTarget)
                 {
                     projectileSteerTowardTarget.yAxisOnly = steerYAxisOnly.Value;
                     projectileSteerTowardTarget.rotationSpeed = steerRotationSpeed.Value;
-                    projectileSteerTowardTarget.increaseSpeedOverTime = steerIncreaseSpeedOvertime.Value;
+                    projectileSteerTowardTarget.modifySpeedOverTime = steerIncreaseSpeedOvertime.Value;
                     projectileSteerTowardTarget.maxRotationSpeed = steerMaxRotationSpeed.Value;
-                    projectileSteerTowardTarget.rotationAddPerSecond = steerRotationAddPerSecond.Value;
+                    projectileSteerTowardTarget.rotationChangePerSecond = steerRotationAddPerSecond.Value;
                 }
                 if (boomerangProjectile)
                 {
